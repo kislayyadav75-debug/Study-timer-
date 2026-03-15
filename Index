@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Focus Timer</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400&family=DM+Sans:wght@200;300;400&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #080808;
+    --fg: #ffffff;
+    --muted: rgba(255,255,255,0.18);
+    --muted2: rgba(255,255,255,0.07);
+    --accent: rgba(255,255,255,0.55);
+    --ring-size: 340px;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: 'DM Sans', sans-serif;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  /* Subtle grain overlay */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0.6;
+  }
+
+  .container {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 40px;
+    z-index: 1;
+  }
+
+  /* ── Label ── */
+  .session-label {
+    font-family: 'DM Sans', sans-serif;
+    font-weight: 200;
+    font-size: 11px;
+    letter-spacing: 0.35em;
+    text-transform: uppercase;
+    color: var(--muted);
+    height: 16px;
+    transition: opacity 0.4s;
+  }
+
+  /* ── Ring + Timer ── */
+  .ring-wrap {
+    position: relative;
+    width: var(--ring-size);
+    height: var(--ring-size);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .ring-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%; height: 100%;
+    transform: rotate(-90deg);
+  }
+
+  .ring-track {
+    fill: none;
+    stroke: var(--muted2);
+    stroke-width: 1.2;
+  }
+
+  .ring-progress {
+    fill: none;
+    stroke: rgba(255,255,255,0.75);
+    stroke-width: 1.2;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 1s linear, stroke 0.5s;
+  }
+
+  .ring-progress.done {
+    stroke: rgba(255,255,255,0.3);
+  }
+
+  .timer-face {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .timer-display {
+    font-family: 'DM Mono', monospace;
+    font-weight: 300;
+    font-size: 72px;
+    letter-spacing: -0.02em;
+    color: #fff;
+    line-height: 1;
+    transition: opacity 0.3s;
+  }
+
+  .timer-display.editing {
+    opacity: 0.4;
+  }
+
+  .timer-sub {
+    font-family: 'DM Sans', sans-serif;
+    font-size: 10px;
+    font-weight: 300;
+    letter-spacing: 0.3em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  /* ── Presets ── */
+  .presets {
+    display: flex;
+    gap: 8px;
+  }
+
+  .preset-btn {
+    background: transparent;
+    border: 1px solid var(--muted2);
+    color: var(--accent);
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 0.05em;
+    padding: 7px 14px;
+    border-radius: 2px;
+    cursor: pointer;
+    transition: border-color 0.2s, color 0.2s, background 0.2s;
+  }
+
+  .preset-btn:hover {
+    border-color: rgba(255,255,255,0.35);
+    color: #fff;
+  }
+
+  .preset-btn.active {
+    border-color: rgba(255,255,255,0.6);
+    color: #fff;
+    background: rgba(255,255,255,0.04);
+  }
+
+  /* ── Controls ── */
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+  }
+
+  .ctrl-btn {
+    background: none;
+    border: none;
+    color: var(--accent);
+    cursor: pointer;
+    transition: color 0.2s, transform 0.15s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px;
+  }
+
+  .ctrl-btn:hover { color: #fff; }
+  .ctrl-btn:active { transform: scale(0.92); }
+
+  .ctrl-btn.main-btn {
+    width: 52px;
+    height: 52px;
+    border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 50%;
+    color: #fff;
+  }
+
+  .ctrl-btn.main-btn:hover {
+    background: rgba(255,255,255,0.04);
+    border-color: rgba(255,255,255,0.4);
+  }
+
+  /* ── Custom input (shown on click of timer) ── */
+  .custom-input-wrap {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.3s;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .custom-input-wrap.visible {
+    opacity: 1;
+    pointer-events: all;
+  }
+
+  .custom-input {
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid rgba(255,255,255,0.3);
+    color: #fff;
+    font-family: 'DM Mono', monospace;
+    font-weight: 300;
+    font-size: 60px;
+    width: 200px;
+    text-align: center;
+    outline: none;
+    letter-spacing: -0.02em;
+  }
+
+  .custom-hint {
+    font-size: 10px;
+    letter-spacing: 0.2em;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+
+  /* ── 3-dot Menu ── */
+  .menu-btn {
+    position: fixed;
+    top: 28px;
+    right: 28px;
+    background: none;
+    border: none;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 6px;
+    z-index: 100;
+    transition: color 0.2s;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    align-items: center;
+  }
+
+  .menu-btn:hover { color: #fff; }
+
+  .menu-btn span {
+    display: block;
+    width: 3px; height: 3px;
+    background: currentColor;
+    border-radius: 50%;
+  }
+
+  .drawer {
+    position: fixed;
+    top: 0; right: 0;
+    width: 300px;
+    height: 100vh;
+    background: #0e0e0e;
+    border-left: 1px solid var(--muted2);
+    z-index: 99;
+    transform: translateX(100%);
+    transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+    display: flex;
+    flex-direction: column;
+    padding: 60px 28px 28px;
+    gap: 0;
+  }
+
+  .drawer.open { transform: translateX(0); }
+
+  .drawer-title {
+    font-size: 10px;
+    font-weight: 300;
+    letter-spacing: 0.4em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 32px;
+  }
+
+  .drawer-section {
+    margin-bottom: 28px;
+  }
+
+  .drawer-section-label {
+    font-size: 9px;
+    font-weight: 400;
+    letter-spacing: 0.3em;
+    text-transform: uppercase;
+    color: rgba(255,255,255,0.25);
+    margin-bottom: 12px;
+  }
+
+  .drawer-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--muted2);
+  }
+
+  .drawer-row-label {
+    font-size: 12px;
+    font-weight: 300;
+    color: rgba(255,255,255,0.7);
+    letter-spacing: 0.02em;
+  }
+
+  /* Toggle */
+  .toggle {
+    position: relative;
+    width: 36px;
+    height: 20px;
+  }
+
+  .toggle input { opacity: 0; width: 0; height: 0; }
+
+  .toggle-slider {
+    position: absolute;
+    inset: 0;
+    background: rgba(255,255,255,0.1);
+    border-radius: 20px;
+    cursor: pointer;
+    transition: background 0.25s;
+  }
+
+  .toggle-slider::after {
+    content: '';
+    position: absolute;
+    width: 14px; height: 14px;
+    left: 3px; top: 3px;
+    background: rgba(255,255,255,0.5);
+    border-radius: 50%;
+    transition: transform 0.25s, background 0.25s;
+  }
+
+  .toggle input:checked + .toggle-slider { background: rgba(255,255,255,0.18); }
+  .toggle input:checked + .toggle-slider::after {
+    transform: translateX(16px);
+    background: #fff;
+  }
+
+  /* Session log */
+  .session-log {
+    flex: 1;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  .session-log::-webkit-scrollbar { display: none; }
+
+  .log-entry {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--muted2);
+    font-size: 11px;
+    color: rgba(255,255,255,0.45);
+    font-family: 'DM Mono', monospace;
+  }
+
+  .log-entry .log-dur { color: rgba(255,255,255,0.2); font-size: 10px; }
+
+  .clear-log {
+    margin-top: 16px;
+    background: none;
+    border: 1px solid var(--muted2);
+    color: rgba(255,255,255,0.3);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 10px;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    padding: 8px 16px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .clear-log:hover {
+    border-color: rgba(255,255,255,0.25);
+    color: rgba(255,255,255,0.6);
+  }
+
+  /* Overlay when drawer open */
+  .overlay {
+    position: fixed; inset: 0;
+    z-index: 98;
+    display: none;
+  }
+  .overlay.show { display: block; }
+
+  /* Done flash */
+  @keyframes doneFlash {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.2; }
+  }
+  .done-flash {
+    animation: doneFlash 1s ease 3;
+  }
+</style>
+</head>
+<body>
+
+<!-- 3-dot menu button -->
+<button class="menu-btn" id="menuBtn" title="Time Management">
+  <span></span><span></span><span></span>
+</button>
+
+<!-- Drawer -->
+<div class="overlay" id="overlay"></div>
+<div class="drawer" id="drawer">
+  <div class="drawer-title">Time Management</div>
+
+  <div class="drawer-section">
+    <div class="drawer-section-label">Settings</div>
+    <div class="drawer-row">
+      <span class="drawer-row-label">Sound on complete</span>
+      <label class="toggle"><input type="checkbox" id="soundToggle" checked><span class="toggle-slider"></span></label>
+    </div>
+    <div class="drawer-row">
+      <span class="drawer-row-label">Auto-restart</span>
+      <label class="toggle"><input type="checkbox" id="autoRestart"><span class="toggle-slider"></span></label>
+    </div>
+    <div class="drawer-row">
+      <span class="drawer-row-label">Show seconds</span>
+      <label class="toggle"><input type="checkbox" id="showSec" checked><span class="toggle-slider"></span></label>
+    </div>
+  </div>
+
+  <div class="drawer-section" style="flex:1; display:flex; flex-direction:column; min-height:0;">
+    <div class="drawer-section-label">Session History</div>
+    <div class="session-log" id="sessionLog">
+      <div style="font-size:11px;color:rgba(255,255,255,0.2);font-family:'DM Mono',monospace;padding-top:4px;">No sessions yet</div>
+    </div>
+    <button class="clear-log" id="clearLog">Clear history</button>
+  </div>
+</div>
+
+<!-- Main UI -->
+<div class="container">
+  <div class="session-label" id="sessionLabel">FOCUS MODE</div>
+
+  <div class="ring-wrap">
+    <svg class="ring-svg" viewBox="0 0 340 340">
+      <circle class="ring-track" cx="170" cy="170" r="158"/>
+      <circle class="ring-progress" id="ringProgress" cx="170" cy="170" r="158"/>
+    </svg>
+
+    <div class="timer-face">
+      <div class="timer-display" id="timerDisplay" title="Click to set custom time">25:00</div>
+      <div class="timer-sub" id="timerSub">click to edit</div>
+    </div>
+
+    <div class="custom-input-wrap" id="customInputWrap">
+      <input class="custom-input" id="customInput" type="text" placeholder="25:00" maxlength="5">
+      <span class="custom-hint">mm : ss — press enter</span>
+    </div>
+  </div>
+
+  <div class="presets">
+    <button class="preset-btn" data-min="30">30m</button>
+    <button class="preset-btn" data-min="60">1h</button>
+    <button class="preset-btn" data-min="90">1.5h</button>
+    <button class="preset-btn" data-min="120">2h</button>
+    <button class="preset-btn" data-min="25">25m</button>
+  </div>
+
+  <div class="controls">
+    <!-- Reset -->
+    <button class="ctrl-btn" id="resetBtn" title="Reset">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+        <polyline points="1 4 1 10 7 10"/>
+        <path d="M3.51 15a9 9 0 1 0 .49-3.5"/>
+      </svg>
+    </button>
+
+    <!-- Play/Pause -->
+    <button class="ctrl-btn main-btn" id="playBtn" title="Start">
+      <svg id="playIcon" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21"/></svg>
+      <svg id="pauseIcon" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+    </button>
+
+    <!-- +5 min -->
+    <button class="ctrl-btn" id="addBtn" title="+5 min">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+        <circle cx="12" cy="12" r="9"/>
+        <line x1="12" y1="8" x2="12" y2="16"/>
+        <line x1="8" y1="12" x2="16" y2="12"/>
+      </svg>
+    </button>
+  </div>
+</div>
+
+<script>
+(function() {
+  // ── State ──
+  let totalSecs = 25 * 60;
+  let remaining = totalSecs;
+  let running = false;
+  let interval = null;
+  let sessions = [];
+  let sessionStart = null;
+  let editing = false;
+
+  // ── DOM ──
+  const display     = document.getElementById('timerDisplay');
+  const timerSub    = document.getElementById('timerSub');
+  const ring        = document.getElementById('ringProgress');
+  const playBtn     = document.getElementById('playBtn');
+  const playIcon    = document.getElementById('playIcon');
+  const pauseIcon   = document.getElementById('pauseIcon');
+  const resetBtn    = document.getElementById('resetBtn');
+  const addBtn      = document.getElementById('addBtn');
+  const presets     = document.querySelectorAll('.preset-btn');
+  const customWrap  = document.getElementById('customInputWrap');
+  const customInput = document.getElementById('customInput');
+  const sessionLabel= document.getElementById('sessionLabel');
+  const menuBtn     = document.getElementById('menuBtn');
+  const drawer      = document.getElementById('drawer');
+  const overlay     = document.getElementById('overlay');
+  const soundToggle = document.getElementById('soundToggle');
+  const autoRestart = document.getElementById('autoRestart');
+  const showSec     = document.getElementById('showSec');
+  const sessionLog  = document.getElementById('sessionLog');
+  const clearLog    = document.getElementById('clearLog');
+
+  // ── Ring setup ──
+  const R = 158;
+  const C = 2 * Math.PI * R; // circumference
+  ring.style.strokeDasharray = C;
+  ring.style.strokeDashoffset = 0;
+
+  function updateRing() {
+    const frac = remaining / totalSecs;
+    ring.style.strokeDashoffset = C * (1 - frac);
+  }
+
+  // ── Format ──
+  function fmt(secs) {
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    if (!showSec.checked && running) {
+      return String(m).padStart(2,'0') + ':--';
+    }
+    return String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
+  }
+
+  function renderDisplay() {
+    display.textContent = fmt(remaining);
+  }
+
+  // ── Audio (Web Audio API) ──
+  function playDone() {
+    if (!soundToggle.checked) return;
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const freqs = [523.25, 659.25, 783.99, 1046.5];
+      freqs.forEach((f, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f, ctx.currentTime);
+        gain.gain.setValueAtTime(0, ctx.currentTime);
+        gain.gain.linearRampToValueAtTime(0.18, ctx.currentTime + 0.01 + i * 0.3);
+        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.01 + i * 0.3 + 0.8);
+        osc.start(ctx.currentTime + i * 0.3);
+        osc.stop(ctx.currentTime + i * 0.3 + 0.9);
+      });
+    } catch(e) {}
+  }
+
+  // ── Timer logic ──
+  function tick() {
+    if (remaining <= 0) {
+      clearInterval(interval);
+      running = false;
+      remaining = 0;
+      renderDisplay();
+      updateRing();
+      onDone();
+      return;
+    }
+    remaining--;
+    renderDisplay();
+    updateRing();
+    updateSubLabel();
+  }
+
+  function updateSubLabel() {
+    if (!running) {
+      timerSub.textContent = 'click to edit';
+      sessionLabel.textContent = 'FOCUS MODE';
+    } else {
+      const m = Math.floor(remaining / 60);
+      timerSub.textContent = m > 0 ? m + ' min left' : 'almost done';
+      sessionLabel.textContent = '● RUNNING';
+    }
+  }
+
+  function onDone() {
+    display.classList.add('done-flash');
+    ring.classList.add('done');
+    sessionLabel.textContent = '✓ COMPLETE';
+    timerSub.textContent = 'well done';
+    playDone();
+    logSession();
+    setPlayPause(false);
+    setTimeout(() => { display.classList.remove('done-flash'); }, 3100);
+    if (autoRestart.checked) {
+      setTimeout(() => {
+        ring.classList.remove('done');
+        remaining = totalSecs;
+        renderDisplay();
+        updateRing();
+        startTimer();
+      }, 3200);
+    }
+  }
+
+  function startTimer() {
+    running = true;
+    sessionStart = new Date();
+    interval = setInterval(tick, 1000);
+    setPlayPause(true);
+    ring.classList.remove('done');
+    updateSubLabel();
+  }
+
+  function pauseTimer() {
+    running = false;
+    clearInterval(interval);
+    setPlayPause(false);
+    updateSubLabel();
+  }
+
+  function resetTimer() {
+    pauseTimer();
+    remaining = totalSecs;
+    renderDisplay();
+    updateRing();
+    ring.classList.remove('done');
+    sessionLabel.textContent = 'FOCUS MODE';
+    timerSub.textContent = 'click to edit';
+  }
+
+  function setPlayPause(isRunning) {
+    playIcon.style.display  = isRunning ? 'none' : 'block';
+    pauseIcon.style.display = isRunning ? 'block' : 'none';
+  }
+
+  // ── Controls ──
+  playBtn.addEventListener('click', () => {
+    if (editing) return;
+    if (running) pauseTimer(); else startTimer();
+  });
+
+  resetBtn.addEventListener('click', () => { resetTimer(); });
+
+  addBtn.addEventListener('click', () => {
+    totalSecs += 300;
+    remaining += 300;
+    renderDisplay();
+    updateRing();
+    clearPresetActive();
+  });
+
+  // ── Presets ──
+  presets.forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (running) pauseTimer();
+      const mins = parseInt(btn.dataset.min);
+      totalSecs = mins * 60;
+      remaining = totalSecs;
+      clearPresetActive();
+      btn.classList.add('active');
+      renderDisplay();
+      updateRing();
+      ring.classList.remove('done');
+      sessionLabel.textContent = 'FOCUS MODE';
+      timerSub.textContent = 'click to edit';
+    });
+  });
+
+  function clearPresetActive() {
+    presets.forEach(b => b.classList.remove('active'));
+  }
+
+  // ── Custom input ──
+  display.addEventListener('click', () => {
+    if (running) return;
+    editing = true;
+    customInput.value = fmt(remaining);
+    customWrap.classList.add('visible');
+    display.classList.add('editing');
+    timerSub.style.opacity = '0';
+    customInput.focus();
+    customInput.select();
+  });
+
+  customInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') confirmCustom();
+    if (e.key === 'Escape') cancelCustom();
+  });
+
+  customInput.addEventListener('blur', () => { cancelCustom(); });
+
+  function confirmCustom() {
+    const val = customInput.value.trim();
+    const parts = val.split(':');
+    let secs = 0;
+    if (parts.length === 2) {
+      const m = parseInt(parts[0]) || 0;
+      const s = parseInt(parts[1]) || 0;
+      secs = m * 60 + s;
+    } else {
+      const m = parseInt(val) || 0;
+      secs = m * 60;
+    }
+    if (secs > 0) {
+      totalSecs = secs;
+      remaining = secs;
+      clearPresetActive();
+      renderDisplay();
+      updateRing();
+    }
+    closeCustom();
+  }
+
+  function cancelCustom() { closeCustom(); }
+
+  function closeCustom() {
+    editing = false;
+    customWrap.classList.remove('visible');
+    display.classList.remove('editing');
+    timerSub.style.opacity = '1';
+    timerSub.textContent = 'click to edit';
+  }
+
+  // ── Drawer ──
+  menuBtn.addEventListener('click', () => {
+    drawer.classList.toggle('open');
+    overlay.classList.toggle('show');
+  });
+
+  overlay.addEventListener('click', () => {
+    drawer.classList.remove('open');
+    overlay.classList.remove('show');
+  });
+
+  // ── Session log ──
+  function logSession() {
+    if (!sessionStart) return;
+    const now = new Date();
+    const dur = Math.round((now - sessionStart) / 1000);
+    const mins = Math.floor(dur / 60);
+    const time = now.toLocaleTimeString([], {hour
